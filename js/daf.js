@@ -1006,7 +1006,8 @@ SMT.daf = function (ctx) {
         const result = await runDafImportRequest('daf_abort_log_import', {
             p_job_id: jobId
         }, '清除失敗上傳暫存', DAF_IMPORT_CHUNK_REQUEST_TIMEOUT_MS, 3, { jobId });
-        if (!result?.cleared && !result?.published) throw new Error('資料庫尚未確認清除失敗上傳');
+        const retired = result?.retired === true && result?.preserved === true && result?.status === 'superseded';
+        if (!result?.cleared && !result?.published && !retired) throw new Error('資料庫尚未確認清除失敗上傳');
         dafPendingAbortJobs.delete(jobId);
         saveDafPendingAbortJobs();
         return result;
@@ -1137,6 +1138,12 @@ SMT.daf = function (ctx) {
             if (cleanup?.published) {
                 try { await window.invalidateDataCache?.(); } catch (cacheError) {}
                 return { acceptedCount: Number(cleanup.accepted_count) || 0, duplicateCount: Number(cleanup.duplicate_count) || 0 };
+            }
+            if (cleanup?.retired) {
+                throw Object.assign(new Error('本次上傳工作已被後續版本取代；正式與歷史資料均保留，請重新整理確認最新清單後再上傳'), {
+                    code: 'DAF_IMPORT_SUPERSEDED',
+                    uploadDiagnostic: { ...error?.uploadDiagnostic, cleanupRetired: true, preserved: true }
+                });
             }
             throw Object.assign(new Error(`${error?.message || error}；本次未發布暫存已清除，請重新上傳`), {
                 code: error?.code, details: error?.details, hint: error?.hint,

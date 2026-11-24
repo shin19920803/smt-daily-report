@@ -13,6 +13,23 @@ $$ delete from cron.job where jobid=$1 returning true $$;
 create function cron.schedule(text,text,text) returns bigint language sql as
 $$ insert into cron.job(jobname,schedule,command) values($1,$2,$3) returning jobid $$;
 \ir ../supabase/daf_failed_import_cleanup.sql
+
+-- Exercise upgrade from the former abort protocol, not only a fresh installation.
+do $test$
+declare definition text;
+begin
+    select pg_get_functiondef('public.daf_abort_log_import(uuid)'::regprocedure) into definition;
+    definition:=replace(definition,$branch$    -- A superseded job is completed history, not failed staging. Retire only the client ticket.
+    if v_job.status='superseded' then
+        return jsonb_build_object('retired',true,'preserved',true,'status','superseded');
+    end if;
+$branch$,'');
+    if position('if v_job.status=''superseded'' then' in definition)>0 then raise exception 'legacy fixture replacement failed'; end if;
+    execute definition;
+end;
+$test$;
+\ir ../supabase/daf_abort_terminal_jobs_fix.sql
+\ir ../supabase/daf_abort_terminal_jobs_fix.sql
 \ir ../supabase/daf_upload_lock_contention_fix.sql
 \ir ../supabase/daf_failed_import_cleanup.sql
 
@@ -91,3 +108,39 @@ begin
     raise notice 'PASS: partial cleanup, idempotency, delayed requests, published protection, inactive cleanup, active protection, unique schedule';
 end;
 $$;
+
+do $test$
+declare v_id uuid; v_before text; v_after text; v_result jsonb;
+begin
+    select id into strict v_id from public.daf_log_import_jobs where file_name='cleanup-test.xlsx' and status='published' limit 1;
+    -- Even an inconsistent status with live winners must never allow cleanup to delete data.
+    update public.daf_log_import_jobs set status='superseded' where id=v_id;
+    select md5(jsonb_build_object(
+        'job',(select to_jsonb(j) from public.daf_log_import_jobs j where id=v_id),
+        'candidates',(select jsonb_agg(to_jsonb(c) order by id) from public.daf_log_candidates c where job_id=v_id),
+        'chunks',(select jsonb_agg(to_jsonb(c) order by chunk_index) from public.daf_log_import_chunks c where job_id=v_id),
+        'winners',(select jsonb_agg(to_jsonb(w) order by candidate_id) from public.daf_log_winners w where job_id=v_id),
+        'heads',(select jsonb_agg(to_jsonb(h) order by line) from public.daf_log_active_file_processes h where job_id=v_id),
+        'summaries',(select jsonb_agg(to_jsonb(b) order by id) from public.daf_log_batches b)
+    )::text) into v_before;
+    v_result:=public.daf_abort_log_import(v_id);
+    if v_result is distinct from '{"retired":true,"preserved":true,"status":"superseded"}'::jsonb then
+        raise exception 'superseded cleanup ticket was not retired safely';
+    end if;
+    perform public.daf_abort_log_import(v_id);
+    select md5(jsonb_build_object(
+        'job',(select to_jsonb(j) from public.daf_log_import_jobs j where id=v_id),
+        'candidates',(select jsonb_agg(to_jsonb(c) order by id) from public.daf_log_candidates c where job_id=v_id),
+        'chunks',(select jsonb_agg(to_jsonb(c) order by chunk_index) from public.daf_log_import_chunks c where job_id=v_id),
+        'winners',(select jsonb_agg(to_jsonb(w) order by candidate_id) from public.daf_log_winners w where job_id=v_id),
+        'heads',(select jsonb_agg(to_jsonb(h) order by line) from public.daf_log_active_file_processes h where job_id=v_id),
+        'summaries',(select jsonb_agg(to_jsonb(b) order by id) from public.daf_log_batches b)
+    )::text) into v_after;
+    if v_before is distinct from v_after then raise exception 'protected data changed while retiring ticket'; end if;
+    v_id:=gen_random_uuid();
+    insert into public.daf_log_import_jobs(id,file_name,status) values(v_id,'retired-empty.xlsx','superseded');
+    v_result:=public.daf_abort_log_import(v_id);
+    if v_result->>'retired'<>'true' then raise exception 'empty superseded job should not block future uploads'; end if;
+    raise notice 'PASS: superseded tickets retire idempotently without changing any protected job, candidates, chunks, winners, heads or summaries';
+end;
+$test$;

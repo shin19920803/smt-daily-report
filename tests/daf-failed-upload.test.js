@@ -82,3 +82,29 @@ test('lost publication response is treated as success and preserves published da
     });
     assert.equal((await h.upload(file, batches)).acceptedCount, 1);
 });
+test('superseded previous job is retired from cleanup tickets and does not block a fresh upload', async () => {
+    const h = harness((name,args) => name === 'daf_abort_log_import' && args.p_job_id === 'previous-job'
+        ? { data: { retired:true, preserved:true, status:'superseded' } } : success(name), {
+        'production-daf-failed-import-cleanup-v1':'["previous-job"]',
+        'production-daf-import-v2:test.xlsx:12:34':'previous-job'
+    });
+    assert.equal((await h.upload(file,batches)).acceptedCount,1);
+    assert.equal(h.storage.get('production-daf-failed-import-cleanup-v1'),'[]');
+    assert.equal(h.storage.has('production-daf-import-v2:test.xlsx:12:34'),false);
+    assert.equal(h.calls.filter(c=>c.name==='daf_start_log_import').length,1);
+    await h.upload(file,batches);
+    assert.equal(h.calls.filter(c=>c.name==='daf_abort_log_import'&&c.args.p_job_id==='previous-job').length,1);
+});
+test('a current upload superseded during failure handling is not falsely reported as success or cleared staging', async () => {
+    const h=harness(name=>name==='daf_stage_log_import_chunk'?{error:new Error('write failed')}
+        :name==='daf_get_log_import_status'?{data:{received_chunks:0}}
+        :name==='daf_abort_log_import'?{data:{retired:true,preserved:true,status:'superseded'}}:success(name));
+    await assert.rejects(h.upload(file,batches),e=>e.code==='DAF_IMPORT_SUPERSEDED'&&e.uploadDiagnostic.preserved===true);
+    assert.equal(h.storage.get('production-daf-failed-import-cleanup-v1'),'[]');
+});
+test('an unverified terminal response keeps the ticket and blocks any new upload', async () => {
+    const h=harness(()=>({data:{retired:true,status:'superseded'}}),{'production-daf-failed-import-cleanup-v1':'["previous-job"]'});
+    await assert.rejects(h.upload(file,batches),/尚未確認/);
+    assert.equal(h.calls.some(c=>c.name==='daf_start_log_import'),false);
+    assert.equal(h.storage.get('production-daf-failed-import-cleanup-v1'),'["previous-job"]');
+});

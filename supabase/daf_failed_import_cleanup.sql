@@ -41,6 +41,10 @@ begin
         return jsonb_build_object('published',true,'accepted_count',v_job.accepted_count,
             'duplicate_count',v_job.duplicate_count);
     end if;
+    -- A superseded job is completed history, not failed staging. Retire only the client ticket.
+    if v_job.status='superseded' then
+        return jsonb_build_object('retired',true,'preserved',true,'status','superseded');
+    end if;
     if v_job.status not in ('receiving','failed')
        or exists(select 1 from public.daf_log_active_file_processes where job_id=p_job_id)
        or exists(select 1 from public.daf_log_winners where job_id=p_job_id)

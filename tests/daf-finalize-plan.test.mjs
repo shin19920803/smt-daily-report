@@ -99,7 +99,10 @@ try {
     assert.equal(run('psql', [...args, '--command', `select public.daf_log_file_exists('delete-1.xlsx');`]).trim(), 'f');
     assert.throws(() => run('psql', [...args, '--command', `begin; update dashboard_private.access_settings set enabled=true;
         set local request.jwt.claims='{"role":"anon"}'; select public.daf_log_file_exists('delete-2.xlsx'); rollback;`]));
-    console.log('PASS: five-process publication fixtures and identical complete summary digest after idempotent plan migration');
+    run('createdb', ['-h', root, '-p', '55489', '-U', userInfo().username, 'daf_cleanup_terminal_test']);
+    run('psql', [...args.map(value => value === 'daf_plan_test' ? 'daf_cleanup_terminal_test' : value),
+        '--file', fileURLToPath(new URL('./daf-failed-import-cleanup.test.sql', import.meta.url))]);
+    console.log('PASS: five-process publication, complete summary equality, cleanup protections and terminal job upgrade regression');
 } finally {
     if (started) run('pg_ctl', ['-D', data, '-m', 'immediate', 'stop']);
     rmSync(root, { recursive: true, force: true });

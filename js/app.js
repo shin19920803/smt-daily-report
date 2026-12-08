@@ -70,6 +70,81 @@ app.component('break-list', {
     </div>`
 });
 
+// Only the work-order controls on the Statistics page use this picker.
+app.component('stats-order-search', {
+    props: { id: { type: String, required: true }, modelValue: { type: String, required: true }, orders: { type: Array, required: true } },
+    emits: ['update:modelValue'],
+    setup(props, { emit }) {
+        const label = () => props.modelValue === 'all' ? '' : props.modelValue;
+        const draft = ref(label());
+        const open = ref(false);
+        const active = ref(-1);
+        const normalize = value => String(value ?? '').trim().toLowerCase();
+        const matches = computed(() => props.orders.filter(order => order && normalize(order).includes(normalize(draft.value))));
+        watch(() => props.modelValue, () => { draft.value = label(); active.value = -1; });
+        const close = () => { open.value = false; draft.value = label(); active.value = -1; };
+        const choose = order => {
+            emit('update:modelValue', order);
+            draft.value = order === 'all' ? '' : order;
+            open.value = false;
+            active.value = -1;
+        };
+        const onFocusOut = event => {
+            if (event.currentTarget.contains(event.relatedTarget) || !open.value) return;
+            const query = normalize(draft.value);
+            const exact = query && matches.value.find(order => normalize(order) === query);
+            if (exact) choose(exact);
+            else close();
+        };
+        const onInput = event => { draft.value = event.target.value; open.value = true; active.value = -1; };
+        const onKey = event => {
+            if (event.isComposing || event.keyCode === 229) return;
+            if (event.key === 'Escape' && open.value) {
+                event.preventDefault();
+                close();
+            } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                open.value = true;
+                const last = matches.value.length - 1;
+                if (last < 0) return;
+                active.value = event.key === 'ArrowDown' ? Math.min(active.value + 1, last) : active.value < 0 ? last : Math.max(0, active.value - 1);
+                const optionId = props.id + '-option-' + active.value;
+                nextTick(() => document.getElementById(optionId)?.scrollIntoView({ block: 'nearest' }));
+            } else if (event.key === 'Enter' && open.value) {
+                event.preventDefault();
+                const query = normalize(draft.value);
+                const exact = matches.value.find(order => normalize(order) === query);
+                if (active.value >= 0 && matches.value[active.value]) choose(matches.value[active.value]);
+                else if (!query) choose('all');
+                else if (exact) choose(exact);
+                else if (matches.value.length === 1) choose(matches.value[0]);
+            }
+        };
+        return { draft, open, active, matches, choose, onInput, onFocusOut, onKey };
+    },
+    template: `
+    <div class="relative" @focusout="onFocusOut">
+        <label :for="id" class="block text-xs font-bold text-gray-400 mb-1">工單</label>
+        <div class="flex gap-1">
+            <input :id="id" type="text" role="combobox" aria-autocomplete="list" :aria-expanded="open"
+                   :aria-controls="open ? id + '-options' : undefined" :aria-activedescendant="open && matches[active] ? id + '-option-' + active : undefined"
+                   :value="draft" autocomplete="off" autocapitalize="off" spellcheck="false"
+                   placeholder="輸入工單號碼（全部）" class="min-w-0 flex-1 border border-gray-200 p-2 rounded-lg text-sm bg-white"
+                   @focus="open = true; $event.target.select()" @input="onInput" @keydown="onKey">
+            <button v-if="modelValue !== 'all' || draft" type="button" aria-label="清除工單篩選" title="清除工單篩選"
+                    class="shrink-0 rounded-lg px-3 text-sm text-gray-500 hover:bg-gray-100" @click="choose('all')">×</button>
+        </div>
+        <div v-if="open" class="absolute z-20 mt-1 w-full rounded-lg border border-gray-200 bg-white shadow-lg">
+            <ul :id="id + '-options'" role="listbox" aria-label="符合的工單" class="max-h-56 overflow-y-auto overscroll-contain py-1">
+                <li v-for="(order, index) in matches" :key="order" :id="id + '-option-' + index" role="option"
+                    :aria-selected="index === active" :class="{ 'bg-blue-50 text-blue-700': index === active }"
+                    class="cursor-pointer break-all px-3 py-2 text-sm hover:bg-blue-50" @mousedown.prevent @click="choose(order)">{{ order }}</li>
+            </ul>
+            <p v-if="!matches.length" class="px-3 py-2 text-sm text-gray-500" role="status">找不到符合的工單</p>
+        </div>
+    </div>`
+});
+
 app.component('account-manager', window.DashboardAuth.accountComponent);
 app.component('auto-tester-panel', SMT.AutoTesterPanel);
 window.DashboardAuth.mountLogin(() => app.mount('#app'));

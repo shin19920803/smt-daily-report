@@ -1190,7 +1190,7 @@
                 </template>
             </div>
             <div v-else-if="currentLine === 'TEST'" class="space-y-4 animate-fade-in">
-                <div class="section-card p-4">
+                <div class="section-card p-4" style="overflow:visible">
                     <div class="mb-4 pb-4 border-b border-gray-100">
                         <div><h3 class="font-black text-purple-800"><i class="fas fa-filter mr-2"></i>各製程</h3><p class="text-xs text-gray-400 mt-1">總覽與統計共用目前選擇的製程</p></div>
                         <div class="grid grid-cols-2 md:grid-cols-5 gap-2 mt-3" role="tablist" aria-label="選擇各製程">
@@ -1221,7 +1221,7 @@
                     </div>
                     <div class="flex flex-col md:flex-row flex-wrap gap-4 items-stretch md:items-end">
                         <div class="flex-1 min-w-[180px]"><label class="block text-xs font-bold text-gray-400 mb-1">機種</label><select v-model="dafStatsFilter.model" class="w-full border border-gray-200 p-2 rounded-lg text-sm bg-white"><option value="all">全部機種</option><option v-for="model in dafModelOptions" :key="model" :value="model">{{ model }}</option></select></div>
-                        <div class="flex-1 min-w-[180px]"><label class="block text-xs font-bold text-gray-400 mb-1">工單</label><select v-model="dafStatsFilter.workOrder" class="w-full border border-gray-200 p-2 rounded-lg text-sm bg-white"><option value="all">全部工單</option><option v-for="workOrder in dafWorkOrderOptions" :key="workOrder" :value="workOrder">{{ workOrder }}</option></select></div>
+                        <div class="flex-1 min-w-[180px]"><stats-order-search id="daf-stats-order" v-model="dafStatsFilter.workOrder" :orders="dafWorkOrderOptions"></stats-order-search></div>
                         <div class="flex-1 min-w-[180px]"><label class="block text-xs font-bold text-gray-400 mb-1">不良現象</label><select v-model="dafStatsFilter.defectName" :disabled="dafHistoricalDefectOptionsLoading || !dafHistoricalDefectOptionsReady" class="w-full border border-gray-200 p-2 rounded-lg text-sm bg-white disabled:bg-gray-100"><option value="all">全部不良現象</option><option v-for="name in dafHistoricalDefectOptions" :key="name" :value="name">{{ name }}</option></select><p v-if="dafHistoricalDefectOptionsError" role="alert" class="text-xs text-red-500 mt-1">{{ dafHistoricalDefectOptionsError }} <button type="button" class="underline font-bold" :disabled="dafHistoricalDefectOptionsLoading" @click="loadDafHistoricalDefectOptions(dafProcess, { force: true })">重試清單</button></p></div>
                         <div class="flex flex-col md:flex-row gap-2 mt-2 md:mt-0"><button @click="calculateDafStats" :disabled="dafStatsLoading" class="btn-primary text-sm disabled:opacity-50 disabled:cursor-wait"><i class="fas fa-chart-column mr-1"></i>{{ dafStatsLoading ? '載入中…' : '執行統計' }}</button></div>
                     </div>
@@ -1363,7 +1363,7 @@
             </div>
 
             <div v-if="!['ASSY', 'TEST'].includes(currentLine)">
-            <div class="section-card p-4 mb-5">
+            <div class="section-card p-4 mb-5" style="overflow:visible">
                 <!-- 快捷區間：日 / 週(日–六) / 月，左右鍵快速切換上下一期 -->
                 <div class="quick-bar">
                     <span class="quick-bar-label"><i class="fas fa-bolt"></i>快捷區間</span>
@@ -1389,7 +1389,7 @@
 
                 <div class="flex flex-col md:flex-row flex-wrap gap-4 items-stretch md:items-end">
                     <div class="flex-1 min-w-[150px]"><label class="block text-xs font-bold text-gray-400 mb-1">機種</label><select v-model="statsFilter.modelId" class="w-full border border-gray-200 p-2 rounded-lg text-sm"><option value="all">全部</option><option v-for="m in sortedModels" :value="m.id">{{ m.name }}</option></select></div>
-                    <div class="flex-1 min-w-[150px]"><label class="block text-xs font-bold text-gray-400 mb-1">工單</label><select v-model="statsFilter.woId" class="w-full border border-gray-200 p-2 rounded-lg text-sm"><option value="all">全部</option><option v-for="num in uniqueWoNumbers" :value="num">{{ num }}</option></select></div>
+                    <div class="flex-1 min-w-[150px]"><stats-order-search id="smt-stats-order" v-model="statsFilter.woId" :orders="uniqueWoNumbers"></stats-order-search></div>
                     <div class="flex-1 min-w-[180px]"><label class="block text-xs font-bold text-gray-400 mb-1">不良現象</label><select v-model="statsFilter.defectName" :disabled="historicalDefectOptionsLoading || !historicalDefectOptionsReady" class="w-full border border-gray-200 p-2 rounded-lg text-sm bg-white disabled:bg-gray-100"><option value="all">全部不良現象</option><option v-for="name in historicalDefectOptions" :key="name" :value="name">{{ name }}</option></select><p v-if="historicalDefectOptionsError" class="text-xs text-red-500 mt-1">{{ historicalDefectOptionsError }}</p></div>
                     <div class="flex flex-col md:flex-row gap-2 mt-2 md:mt-0"><button @click="calculateStats" class="btn-primary text-sm">執行統計</button><button @click="exportToExcel" class="btn-success text-sm"><i class="fas fa-file-excel mr-1"></i> 導出完整報表</button></div>
                 </div>
@@ -1984,6 +1984,6 @@
 <script src="js/equipment.js?v=20261008-neutral-entry-v1"></script>
 <script src="js/settings.js?v=20261008-neutral-entry-v1"></script>
 <script src="js/auto-tester.js?v=20261120-visible-bar-labels-v1"></script>
-<script src="js/app.js?v=20261030-smt-daily-upload-v1"></script>
+<script src="js/app.js?v=20261208-stats-work-order-search-v1"></script>
 </body>
 </html>

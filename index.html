@@ -574,18 +574,18 @@
             <div v-else class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <section v-if="currentLine === 'SMT'" class="section-card p-4 md:p-6 border-l-4 border-indigo-500 lg:col-span-3 space-y-4">
                     <div class="flex flex-wrap items-start justify-between gap-3">
-                        <div><h3 class="font-bold text-lg text-indigo-800"><i class="fas fa-file-arrow-up mr-2"></i>SMT 每日報工檔案上傳</h3><p class="text-xs text-gray-500 mt-1">只讀取 Excel 的 Data 分頁；A 欄判斷 TOP／BOT，B 欄連結工單，E＋F 欄逐列建立報工。其他分頁忽略，原始檔案不會上傳保存。</p></div>
+                        <div><h3 class="font-bold text-lg text-indigo-800"><i class="fas fa-file-arrow-up mr-2"></i>SMT 每日報工檔案上傳</h3><p class="text-xs text-gray-500 mt-1">只讀取 Excel 的 Data 分頁，依「製程、工單、良品數量、不良品數」標題辨識欄位，欄位可調換順序。其他分頁忽略，原始檔案不會上傳保存。</p></div>
                         <button @click="loadSmtUploadHistory" class="btn-ghost text-sm"><i class="fas fa-sync-alt mr-1"></i>重新整理清單</button>
                     </div>
                     <div class="flex flex-col sm:flex-row sm:items-end gap-3">
-                        <label class="flex-1 sm:max-w-xs"><span class="block text-xs font-bold text-gray-500 mb-1">生產日期（會依檔名日期預填，請確認）</span><input type="date" v-model="smtUploadDate" @change="recheckSmtUpload" class="w-full border border-gray-200 p-2 rounded-lg"></label>
+                        <label class="flex-1 sm:max-w-xs"><span class="block text-xs font-bold text-gray-500 mb-1">生產日期（依所選日期上傳）</span><input type="date" v-model="smtUploadDate" @change="recheckSmtUpload" :disabled="smtUploadBusy" class="w-full border border-gray-200 p-2 rounded-lg"></label>
                         <label class="btn-primary cursor-pointer text-center" :class="smtUploadBusy ? 'opacity-50 pointer-events-none' : ''"><i class="fas fa-upload mr-1"></i>選擇每日報工 Excel<input type="file" accept=".xlsx,.xls" @change="parseSmtReportFile" class="hidden" :disabled="smtUploadBusy"></label>
-                        <button v-if="smtUploadDraft" @click="publishSmtReportUpload" :disabled="smtUploadBusy || smtUploadDraft.issues.length > 0 || smtUploadDraft.rows.some(row => row.ng_qty > 0 && !row.defect_file_name)" class="btn-primary bg-green-600 hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed"><i class="fas fa-cloud-arrow-up mr-1"></i>{{ smtUploadBusy ? '處理中…' : `確認上傳 ${smtUploadDraft.rows.length} 筆` }}</button>
+                        <button v-if="smtUploadDraft" @click="publishSmtReportUpload" :disabled="smtUploadBusy || smtUploadDraft.production_date !== smtUploadDate || smtUploadDraft.issues.length > 0 || smtUploadDraft.rows.some(row => row.ng_qty > 0 && !row.defect_file_name)" class="btn-primary bg-green-600 hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed"><i class="fas fa-cloud-arrow-up mr-1"></i>{{ smtUploadBusy ? '處理中…' : `確認上傳 ${smtUploadDraft.rows.length} 筆` }}</button>
                     </div>
                     <div v-if="smtUploadHistoryError" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{{ smtUploadHistoryError }}</div>
                     <div v-if="smtUploadDraft" class="rounded-xl border border-indigo-100 overflow-hidden">
                         <div class="flex flex-wrap items-center justify-between gap-2 bg-indigo-50 px-3 py-2 text-sm"><span class="font-bold text-indigo-900"><i class="fas fa-file-excel mr-2"></i>{{ smtUploadDraft.file_name }}</span><span class="text-gray-600">日期 {{ smtUploadDate }} ・ {{ smtUploadDraft.rows.length }} 筆獨立報工<span v-if="smtUploadDraft.excluded"> ・ 忽略非 AOI 列 {{ smtUploadDraft.excluded }} 筆</span></span></div>
-                        <div class="overflow-x-auto"><table class="w-full min-w-[760px] text-sm"><thead class="bg-gray-50 text-gray-500"><tr><th class="p-2 text-left">來源列</th><th class="p-2 text-left">工單／機種</th><th class="p-2">面別</th><th class="p-2 text-right">良品 E</th><th class="p-2 text-right">不良 F</th><th class="p-2 text-right">投入 E＋F</th><th class="p-2">不良明細 CSV</th></tr></thead><tbody>
+                        <div class="overflow-x-auto"><table class="w-full min-w-[760px] text-sm"><thead class="bg-gray-50 text-gray-500"><tr><th class="p-2 text-left">來源列</th><th class="p-2 text-left">工單／機種</th><th class="p-2">面別</th><th class="p-2 text-right">良品</th><th class="p-2 text-right">不良</th><th class="p-2 text-right">投入（良品＋不良）</th><th class="p-2">不良明細 CSV</th></tr></thead><tbody>
                             <tr v-for="row in smtUploadDraft.rows" :key="row.source_row" class="border-t"><td class="p-2 font-mono">{{ row.source_row }}</td><td class="p-2"><div class="font-mono font-bold">{{ row.wo_number }}</div><div v-if="row.model_name" class="text-xs text-gray-500">{{ row.model_name }}</div></td><td class="p-2 text-center">{{ row.side }}</td><td class="p-2 text-right font-mono text-green-700">{{ row.good_qty.toLocaleString() }}</td><td class="p-2 text-right font-mono text-red-600">{{ row.ng_qty.toLocaleString() }}</td><td class="p-2 text-right font-mono font-bold">{{ row.input_qty.toLocaleString() }}</td><td class="p-2 text-center">
                                 <label v-if="row.ng_qty > 0" class="inline-flex max-w-64 cursor-pointer items-center gap-2 rounded-lg border px-2 py-1 text-xs" :class="row.defect_file_name ? 'border-green-200 bg-green-50 text-green-700' : 'border-orange-200 bg-orange-50 text-orange-700'"><i :class="row.defect_file_name ? 'fas fa-circle-check' : 'fas fa-file-csv'"></i><span class="max-w-44 truncate">{{ row.defect_file_name || '選擇不良 CSV' }}</span><input type="file" accept=".csv" @change="parseSmtDefectFile($event,row)" class="hidden"></label><span v-else class="text-xs text-gray-400">無不良</span>
                             </td></tr>
@@ -1973,7 +1973,7 @@
 <script src="js/smt-import-validation.js?v=20261016-workorder-guard-v2"></script>
 <script src="js/orders.js?v=20261030-smt-upload-entry-v1"></script>
 <script src="js/report.js?v=20261030-calendar-report-link-v1"></script>
-<script src="js/smt-report-upload.js?v=20261102-smt-daily-excel-upload-v3"></script>
+<script src="js/smt-report-upload.js?v=20261208-smt-upload-header-date-v1"></script>
 <script src="js/assembly.js?v=20261120-dashboard-date-cache-v1"></script>
 <script src="js/daf-upload-utils.js?v=20261104-model-match-rules-v1"></script>
 <script src="js/daf.js?v=20261124-terminal-cleanup-v1"></script>

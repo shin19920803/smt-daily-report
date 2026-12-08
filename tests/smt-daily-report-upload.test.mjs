@@ -16,9 +16,9 @@ const sourceRows = [
     ['2D','626100107','P1','M1',99,0]
 ];
 
-function createHarness({ missingOrder = null, rows = sourceRows, publishError = null,
+function createHarness({ missingOrder = null, rows = sourceRows, orderRows = rows, publishError = null,
     defectRows = [['瑕疵項目','C1'],['缺件',18]] } = {}) {
-    const woKeys = [...new Set(rows.slice(1).filter(row => row[0] === 'Back AOI' || row[0] === 'Front AOI').map(row => `${row[1]}-${row[0] === 'Back AOI' ? 'BOT' : 'TOP'}`))];
+    const woKeys = [...new Set(orderRows.slice(1).filter(row => row[0] === 'Back AOI' || row[0] === 'Front AOI').map(row => `${row[1]}-${row[0] === 'Back AOI' ? 'BOT' : 'TOP'}`))];
     const orders = woKeys.map((key, index) => {
         const [wo_number, side] = key.split('-');
         return { id: String(100 + index), wo_number, line: 'SMT', target_quantity: 5000,
@@ -68,7 +68,7 @@ function createHarness({ missingOrder = null, rows = sourceRows, publishError = 
     return { ctx, calls, sandbox };
 }
 
-test('Data parser keeps six AOI source rows independent, maps English A labels, ignores other process rows', () => {
+test('Data parser keeps six AOI source rows independent, maps English process labels, ignores other process rows', () => {
     const window = { SMT: {} };
     const sandbox = vm.createContext({ window });
     sandbox.SMT = window.SMT;
@@ -110,10 +110,10 @@ test('file preflight failure discards parsed rows and exposes only upload metada
     const { ctx, calls } = createHarness({ missingOrder: '626100103' });
     const file = { name: '1029-SMT.xlsx', async arrayBuffer() { return Uint8Array.of(1).buffer; } };
     await ctx.parseSmtReportFile({ target: { files: [file], value: '' } });
-    assert.equal(ctx.smtUploadDate.value, '2026-10-29');
+    assert.equal(ctx.smtUploadDate.value, '2026-10-30');
     assert.equal(ctx.smtUploadDraft.value, null);
     assert.equal(ctx.smtUploadFailure.value.file_name, '1029-SMT.xlsx');
-    assert.equal(ctx.smtUploadFailure.value.production_date, '2026-10-29');
+    assert.equal(ctx.smtUploadFailure.value.production_date, '2026-10-30');
     assert.match(ctx.smtUploadFailure.value.reason, /626100103/);
     assert.equal(calls.rpc.length, 0);
 });
@@ -144,7 +144,7 @@ test('invalid defect CSV discards the complete uncommitted workbook draft', asyn
     assert.equal(calls.rpc.length, 0);
 });
 
-test('valid file publishes six separate report rows with exact E+F inputs and defect CSV bound to the NG row', async () => {
+test('valid file publishes six separate report rows with exact good + NG inputs and defect CSV bound to the NG row', async () => {
     const { ctx, calls } = createHarness();
     const file = { name: '1029-SMT.xlsx', async arrayBuffer() { return Uint8Array.of(1).buffer; } };
     await ctx.parseSmtReportFile({ target: { files: [file], value: '' } });
@@ -157,7 +157,7 @@ test('valid file publishes six separate report rows with exact E+F inputs and de
     await ctx.publishSmtReportUpload();
     const published = calls.rpc.find(call => call.name === 'smt_publish_report_upload');
     assert.ok(published);
-    assert.equal(published.args.p_production_date, '2026-10-29');
+    assert.equal(published.args.p_production_date, '2026-10-30');
     assert.equal(published.args.p_rows.length, 6);
     assert.deepEqual(Array.from(published.args.p_rows, row => row.input_qty), [52, 52, 36, 1552, 1552, 515]);
     assert.equal(published.args.p_rows[3].defects[0].quantity, 18);
@@ -166,7 +166,7 @@ test('valid file publishes six separate report rows with exact E+F inputs and de
     assert.equal(ctx.smtUploadDraft.value, null);
 });
 
-test('CSV defect quantity is authoritative even when it differs from Excel F; CSV remains mandatory for NG rows', async () => {
+test('CSV defect quantity is authoritative even when it differs from the Excel NG column; CSV remains mandatory for NG rows', async () => {
     const rows = sourceRows.map(row => [...row]);
     rows[4][5] = 340;
     const { ctx, calls } = createHarness({ rows, defectRows: [['瑕疵項目','C1'],['缺件',85]] });
@@ -203,9 +203,65 @@ test('database publish failure discards draft and displays only file name, date 
     assert.equal(calls.rpc.filter(call => call.name === 'smt_publish_report_upload').length, 1);
     assert.equal(ctx.smtUploadDraft.value, null);
     assert.equal(ctx.smtUploadFailure.value.file_name, '1029-SMT.xlsx');
-    assert.equal(ctx.smtUploadFailure.value.production_date, '2026-10-29');
+    assert.equal(ctx.smtUploadFailure.value.production_date, '2026-10-30');
     assert.match(ctx.smtUploadFailure.value.reason, /statement timeout/);
     assert.equal(Object.keys(ctx.smtUploadFailure.value).length, 3);
+});
+
+test('choosing a file with a different filename date preserves the selected date through preflight and publish', async () => {
+    const rows = sourceRows.map((row, index) => index === 0 ? row : row.map((cell, col) => col === 5 ? 0 : cell));
+    const { ctx, calls } = createHarness({ rows });
+    ctx.smtUploadDate.value = '2026-10-24';
+    const file = { name: '20261029-SMT.xlsx', async arrayBuffer() { return Uint8Array.of(1).buffer; } };
+    await ctx.parseSmtReportFile({ target: { files: [file], value: '' } });
+    assert.equal(ctx.smtUploadDate.value, '2026-10-24');
+    assert.equal(ctx.smtUploadDraft.value.production_date, '2026-10-24');
+    await ctx.publishSmtReportUpload();
+    assert.equal(calls.rpc.find(call => call.name === 'smt_publish_report_upload').args.p_production_date, '2026-10-24');
+    assert.equal(ctx.smtUploadDate.value, '2026-10-24');
+});
+
+test('changing the selected date after preview rechecks the same file before publishing', async () => {
+    const { ctx } = createHarness();
+    const file = { name: '1029-SMT.xlsx', async arrayBuffer() { return Uint8Array.of(1).buffer; } };
+    await ctx.parseSmtReportFile({ target: { files: [file], value: '' } });
+    ctx.smtUploadDate.value = '2026-10-25';
+    await ctx.recheckSmtUpload();
+    assert.equal(ctx.smtUploadDraft.value.production_date, '2026-10-25');
+    assert.equal(ctx.smtUploadDraft.value.file_name, file.name);
+    assert.equal(ctx.smtUploadDraft.value.rows.length, 6);
+});
+
+test('missing or invalid date does not query or upload', async () => {
+    const { ctx, calls } = createHarness();
+    ctx.smtUploadDate.value = '';
+    const file = { name: '1029-SMT.xlsx', async arrayBuffer() { assert.fail('file read with no date'); } };
+    await ctx.parseSmtReportFile({ target: { files: [file], value: '' } });
+    assert.match(ctx.smtUploadFailure.value.reason, /請先選擇有效的生產日期/);
+    assert.equal(ctx.smtUploadDate.value, '');
+    assert.equal(calls.from.length, 0);
+    assert.equal(calls.rpc.length, 0);
+});
+
+test('detects reordered and renamed headers below a title and keeps original Excel row numbers', async () => {
+    const rows = [['報工彙整'], [], ['ＮＧ　數量（PCS）','型號','Work Order No.','Good Qty','Process Name'],
+        ...sourceRows.slice(1).map(row => [row[5],row[2],row[1],row[4],row[0]])];
+    const { ctx } = createHarness({ rows, orderRows: sourceRows });
+    const file = { name: '1029-SMT.xlsx', async arrayBuffer() { return Uint8Array.of(1).buffer; } };
+    await ctx.parseSmtReportFile({ target: { files: [file], value: '' } });
+    const draft = ctx.smtUploadDraft.value;
+    assert.equal(draft.rows.length, 6);
+    assert.equal(draft.excluded, 1);
+    assert.deepEqual(Array.from(draft.rows, row => row.source_row), [4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(Array.from(draft.rows, row => row.input_qty), [52, 52, 36, 1552, 1552, 515]);
+    assert.equal(draft.rows[3].ng_qty, 18);
+});
+
+test('rejects ambiguous duplicate column titles instead of guessing', () => {
+    const { sandbox } = createHarness();
+    assert.throws(() => sandbox.SMT.parseSmtDailyReportData([
+        ['製程','工單','良品數量','NG Qty','不良品數'],['Back AOI','123',52,3,4]
+    ]), /不良品數 標題重複/);
 });
 
 test('migration uses bigint production IDs, one insert per Excel row, and guards deletion of edited records', () => {

@@ -17,22 +17,48 @@ SMT.parseSmtDailyReportData = rows => {
         return null;
     };
     if (!Array.isArray(rows) || rows.length < 2) throw new Error('Data 分頁沒有生產資料');
-    const headers = rows[0] || [];
-    if (normalize(headers[0]) !== '製程' || normalize(headers[1]) !== '工單' ||
-        normalize(headers[4]) !== '良品數量' || normalize(headers[5]) !== '不良品數') {
-        throw new Error('Data 分頁欄位不符：A/B/E/F 欄需為製程、工單、良品數量、不良品數');
+    const fields = [
+        { label: '製程', names: ['製程', '製程名稱', '站別', '站點', 'Process', 'Process Name', 'Station'] },
+        { label: '工單', names: ['工單', '工單號', '工單號碼', '工單編號', '工單單號', '製令單號', 'Work Order', 'Work Order No', 'Work Order Number', 'WO', 'WO No', 'WO Number', 'MO Number'] },
+        { label: '良品數量', names: ['良品數量', '良品數', '良品量', 'OK數量', 'OK數', 'OK Qty', 'Good Qty', 'Good Quantity', 'Pass Qty'] },
+        { label: '不良品數', names: ['不良品數', '不良品數量', '不良數', '不良數量', 'NG數量', 'NG數', 'NG Qty', 'Defect Qty', 'Defect Quantity', 'Fail Qty'] }
+    ];
+    const normalizeHeader = value => normalize(value).replace(/\((PCS|件|片|個)\)$/u, '').replace(/[._-]/g, '');
+    const aliases = new Map(fields.flatMap((field, index) => field.names.map(name => [normalizeHeader(name), index])));
+    let headerIndex = -1;
+    let columns = [];
+    let best = [];
+    for (const [index, row] of rows.slice(0, 50).entries()) {
+        const found = fields.map(() => []);
+        (row || []).forEach((cell, col) => {
+            const field = aliases.get(normalizeHeader(cell));
+            if (field !== undefined) found[field].push(col);
+        });
+        if (found.every(matches => matches.length)) {
+            const duplicate = fields.filter((_, i) => found[i].length !== 1);
+            if (duplicate.length) throw new Error(`Data 分頁第 ${index + 1} 列欄位不符：${duplicate.map(field => field.label).join('、')} 標題重複，無法判斷要讀取哪一欄`);
+            headerIndex = index;
+            columns = found.map(([column]) => column);
+            break;
+        }
+        if (found.filter(matches => matches.length).length > best.filter(matches => matches.length).length) best = found;
     }
+    if (headerIndex < 0) {
+        const missing = fields.filter((_, i) => !best[i]?.length).map(field => field.label);
+        throw new Error(`Data 分頁欄位不符：前 50 列找不到包含所需標題的同一列，未辨識到：${missing.join('、')}`);
+    }
+    const [processColumn, orderColumn, goodColumn, ngColumn] = columns;
     const parsed = [];
     let excluded = 0;
-    for (let index = 1; index < rows.length; index++) {
+    for (let index = headerIndex + 1; index < rows.length; index++) {
         const source = rows[index] || [];
         if (!source.some(value => value !== null && String(value).trim() !== '')) continue;
-        const side = resolveSide(source[0]);
+        const side = resolveSide(source[processColumn]);
         if (!side) { excluded++; continue; }
-        const woNumber = String(source[1] ?? '').trim();
+        const woNumber = String(source[orderColumn] ?? '').trim();
         if (!woNumber) throw new Error(`Excel 第 ${index + 1} 列 AOI 資料沒有工單號碼`);
-        const goodQty = parseQty(source[4], index + 1, 'E 欄良品數量');
-        const ngQty = parseQty(source[5], index + 1, 'F 欄不良品數');
+        const goodQty = parseQty(source[goodColumn], index + 1, '良品數量');
+        const ngQty = parseQty(source[ngColumn], index + 1, '不良品數');
         const inputQty = goodQty + ngQty;
         if (!Number.isSafeInteger(inputQty) || inputQty <= 0) throw new Error(`Excel 第 ${index + 1} 列投入數量必須大於 0`);
         parsed.push({ source_row: index + 1, wo_number: woNumber, side,
@@ -52,22 +78,10 @@ SMT.reportUpload = function (ctx) {
     const smtUploadFailure = ref(null);
     const smtUploadBusy = ref(false);
 
-    const inferDateFromFilename = fileName => {
-        const today = window.getTaiwanDate();
-        const full = String(fileName).match(/(?:^|\D)(20\d{6})(?:\D|$)/);
-        if (full) {
-            const value = full[1];
-            const date = new Date(`${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}T00:00:00Z`);
-            if (!Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10).replace(/-/g, '') === value) return date.toISOString().slice(0, 10);
-        }
-        const short = String(fileName).match(/^(\d{2})(\d{2})(?:[-_\s.]|$)/);
-        if (!short) return today;
-        let year = Number(today.slice(0, 4));
-        let date = `${year}-${short[1]}-${short[2]}`;
-        const valid = new Date(`${date}T00:00:00Z`);
-        if (Number.isNaN(valid.getTime()) || valid.toISOString().slice(0, 10) !== date) return today;
-        if (date > today) { year--; date = `${year}-${short[1]}-${short[2]}`; }
-        return date;
+    const isProductionDate = value => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+        const date = new Date(`${value}T00:00:00Z`);
+        return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
     };
     const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
         .map(value => value.toString(16).padStart(2, '0')).join('');
@@ -159,25 +173,26 @@ SMT.reportUpload = function (ctx) {
         if (!file) return;
         smtUploadDraft.value = null;
         smtUploadFailure.value = null;
-        const productionDate = inferDateFromFilename(file.name);
-        smtUploadDate.value = productionDate;
+        const productionDate = smtUploadDate.value;
+        if (!isProductionDate(productionDate)) return failSmtUpload(file.name, productionDate, '請先選擇有效的生產日期');
         if (!/\.xlsx?$/i.test(file.name)) {
             return failSmtUpload(file.name, productionDate, '每日報工只接受 Excel 檔案（.xlsx／.xls）');
         }
         loading.value = true;
+        smtUploadBusy.value = true;
         try {
             const bytes = new Uint8Array(await file.arrayBuffer());
             const contentHash = await digest(bytes);
             const book = XLSX.read(bytes, { type: 'array', cellDates: false });
             const sheet = book.Sheets.Data;
             if (!sheet) throw new Error('找不到名稱為 Data 的分頁');
-            const parsed = SMT.parseSmtDailyReportData(XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' }));
+            const parsed = SMT.parseSmtDailyReportData(XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '', range: 0, blankrows: true }));
             const draft = { file_name: file.name, content_hash: contentHash, rows: parsed.rows, excluded: parsed.excluded,
                 production_date: productionDate, issues: [] };
             await resolveRows(draft);
         } catch (error) {
             failSmtUpload(file.name, productionDate, error.message || 'Excel 解析失敗');
-        } finally { loading.value = false; }
+        } finally { loading.value = false; smtUploadBusy.value = false; }
     };
     const parseSmtDefectFile = async (event, target) => {
         const file = event.target.files?.[0];
@@ -226,19 +241,21 @@ SMT.reportUpload = function (ctx) {
         } finally { loading.value = false; }
     };
     const recheckSmtUpload = async () => {
-        if (!smtUploadDraft.value) return;
+        const draft = smtUploadDraft.value;
+        const productionDate = smtUploadDate.value;
+        if (!draft || smtUploadBusy.value || !isProductionDate(productionDate)) return;
         loading.value = true;
+        smtUploadBusy.value = true;
         try {
-            smtUploadDraft.value.production_date = smtUploadDate.value;
-            await resolveRows(smtUploadDraft.value);
+            await resolveRows({ ...draft, production_date: productionDate });
         } catch (error) {
-            const draft = smtUploadDraft.value;
-            failSmtUpload(draft?.file_name, smtUploadDate.value, `工單檢查失敗：${error.message}`);
-        } finally { loading.value = false; }
+            failSmtUpload(draft.file_name, productionDate, `工單檢查失敗：${error.message}`);
+        } finally { loading.value = false; smtUploadBusy.value = false; }
     };
     const publishSmtReportUpload = async () => {
         const draft = smtUploadDraft.value;
-        if (currentLine.value !== 'SMT' || !draft) return;
+        if (currentLine.value !== 'SMT' || !draft || smtUploadBusy.value) return;
+        const productionDate = draft.production_date;
         if (draft.issues?.length) return failSmtUpload(draft.file_name, draft.production_date, draft.issues.join('\n'));
         if (draft.production_date !== smtUploadDate.value) return failSmtUpload(draft.file_name, smtUploadDate.value, '生產日期已變更，請重新選擇檔案並檢查');
         const missing = draft.rows.filter(row => row.ng_qty > 0 && !row.defect_file_name);
@@ -246,7 +263,7 @@ SMT.reportUpload = function (ctx) {
         loading.value = true;
         smtUploadBusy.value = true;
         try {
-            const canonical = JSON.stringify({ date: smtUploadDate.value, excelHash: draft.content_hash,
+            const canonical = JSON.stringify({ date: productionDate, excelHash: draft.content_hash,
                 defectHashes: draft.rows.map(row => [row.source_row, row._defect_file_hash || null]) });
             const hash = await digest(new TextEncoder().encode(canonical));
             const rows = draft.rows.map(({ source_row, wo_id, wo_number, side, model_name, good_qty, ng_qty,
@@ -255,7 +272,7 @@ SMT.reportUpload = function (ctx) {
                     type_name, location_id, location_code, quantity }) => ({ type_id, type_name, location_id, location_code, quantity })) }));
             const { data: result, error } = await _supabase.rpc('smt_publish_report_upload', {
                 p_file_name: draft.file_name, p_content_hash: hash,
-                p_production_date: smtUploadDate.value, p_rows: rows
+                p_production_date: productionDate, p_rows: rows
             });
             if (error) throw error;
             if (!result?.ok) throw new Error('資料庫未確認發佈成功');

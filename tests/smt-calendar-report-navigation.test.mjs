@@ -45,7 +45,9 @@ function createHarness() {
         id: 'defect-1', production_id: production.id, quantity: 2,
         defect_types: { name: '缺件' }, defect_locations: { code: 'C1' }
     };
-    const queries = [];
+    const queries = [], focused = [], toasts = [];
+    let requestedRecord = production;
+    let uploadsLoaded = 0;
     const workOrder = {
         id: production.wo_id, wo_number: production.work_orders.wo_number,
         target_quantity: 100, current_input: 42, is_closed: false,
@@ -54,7 +56,7 @@ function createHarness() {
     };
     const ctx = {
         data: { value: { workOrders: [workOrder], models: [], defectTypes: [], defectLocations: [] } },
-        toast: () => {}, loading: { value: false }, loadBaseData: async () => {},
+        toast: message => toasts.push(message), loadSmtUploadHistory: () => { uploadsLoaded++; }, loading: { value: false }, loadBaseData: async () => {},
         showWoModal: { value: false }, currentLine: { value: 'SMT' }, currentTab: { value: 'orders' },
         activeWoNumbers: { value: [] }
     };
@@ -62,7 +64,10 @@ function createHarness() {
         SMT: {}, getTaiwanDate: () => '2026-10-30',
         shiftDateByDays: date => date === '2026-10-30' ? '2026-10-29' : '2026-10-28'
     };
-    const sandbox = vm.createContext({ window, console, ref: value => ({ value }), computed: getter => ({ get value() { return getter(); } }),
+    const sandbox = vm.createContext({ window, console,
+        Vue: { nextTick: () => Promise.resolve() },
+        document: { getElementById: id => ({ focus: () => focused.push(id) }) },
+        ref: value => ({ value }), computed: getter => ({ get value() { return getter(); } }),
         _supabase: { from(table) {
             const filters = {};
             queries.push({ table, filters });
@@ -70,7 +75,7 @@ function createHarness() {
                 select() { return chain; },
                 eq(field, value) { filters[field] = value; return chain; },
                 order() { return chain; },
-                maybeSingle() { return Promise.resolve({ data: table === 'daily_production' ? production : null, error: null }); },
+                maybeSingle() { return Promise.resolve({ data: table === 'daily_production' ? requestedRecord : null, error: null }); },
                 then(resolve, reject) {
                     return Promise.resolve({ data: table === 'defect_logs' ? [defect] : [], error: null }).then(resolve, reject);
                 }
@@ -83,19 +88,24 @@ function createHarness() {
     vm.runInContext(read('js/report.js'), sandbox);
     Object.assign(ctx, window.SMT.orders(ctx));
     Object.assign(ctx, window.SMT.report(ctx));
-    return { ctx, production, defect, queries, sandbox };
+    return { ctx, production, defect, queries, sandbox, focused, toasts, uploadsLoaded: () => uploadsLoaded, removeProduction: () => { requestedRecord = null; } };
 }
 
 test('calendar item opens the exact SMT daily-production record and its defect editor', async () => {
-    const { ctx, production, defect, queries } = createHarness();
+    const { ctx, production, defect, queries, focused, uploadsLoaded } = createHarness();
     const day = ctx.calendarDays.value.find(item => item.dateStr === production.production_date);
 
     assert.ok(day, 'calendar contains the production date');
     assert.equal(day.productions[0].id, production.id);
     ctx.openDayDetail(day);
-    await ctx.openCalendarReport(ctx.dayDetailModal.value.list[0]);
+    const navigation = ctx.openCalendarReport(ctx.dayDetailModal.value.list[0]);
+    assert.equal(ctx.currentTab.value, 'orders', 'do not show the upload view while the record loads');
+    await navigation;
 
     assert.equal(ctx.currentTab.value, 'report');
+    assert.equal(ctx.smtCalendarEditing.value, true);
+    assert.deepEqual(focused, ['report-production-step']);
+    assert.equal(uploadsLoaded(), 0);
     assert.equal(ctx.dayDetailModal.value.show, false);
     assert.equal(ctx.report.value.currentId, production.id);
     assert.equal(ctx.report.value.wo_id, production.wo_id);
@@ -126,4 +136,28 @@ test('calendar entries expose a keyboard-accessible action and use the existing 
     const report = read('js/report.js');
     assert.match(orders, /ctx\.openCalendarProduction\(/);
     assert.match(report, /await loadRecordForEdit\(/);
+});
+
+test('unavailable calendar production stays on its day detail rather than falling back to the upload view', async () => {
+    const { ctx, production, toasts, removeProduction } = createHarness();
+    removeProduction();
+    ctx.openDayDetail(ctx.calendarDays.value.find(item => item.dateStr === production.production_date));
+    await ctx.openCalendarReport(ctx.dayDetailModal.value.list[0]);
+    assert.equal(ctx.currentTab.value, 'orders');
+    assert.equal(ctx.dayDetailModal.value.show, true);
+    assert.equal(ctx.smtCalendarEditing.value, false);
+    assert.ok(toasts.some(message => message.includes('無法載入')));
+});
+
+test('opening the regular SMT upload view after a calendar edit restores upload controls', async () => {
+    const { ctx, production, uploadsLoaded } = createHarness();
+    ctx.openDayDetail(ctx.calendarDays.value.find(item => item.dateStr === production.production_date));
+    await ctx.openCalendarReport(ctx.dayDetailModal.value.list[0]);
+    assert.equal(ctx.smtCalendarEditing.value, true);
+    ctx.backFromReport();
+    ctx.openDailyReport();
+    assert.equal(ctx.currentTab.value, 'report');
+    assert.equal(ctx.smtCalendarEditing.value, false);
+    assert.equal(ctx.report.value.currentId, null);
+    assert.equal(uploadsLoaded(), 1);
 });

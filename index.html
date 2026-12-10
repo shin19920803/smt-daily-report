@@ -258,7 +258,7 @@
 
         <!-- ==================== REPORT ==================== -->
         <div v-if="currentTab === 'report' && currentLine !== 'AUTO_TESTER'" class="space-y-4 md:space-y-6 animate-fade-in">
-            <div class="flex items-center gap-2"><button v-if="currentLine === 'SMT'" @click="backFromReport" class="btn-ghost text-sm"><i class="fas fa-arrow-left mr-1"></i>返回工單管理</button><h2 class="text-xl md:text-2xl font-black text-gray-800"><i class="fas fa-edit mr-2 text-blue-500"></i>{{ currentLine === 'SMT' ? '檔案上傳' : '每日生產日報表' }}</h2></div>
+            <div class="flex items-center gap-2"><button v-if="currentLine === 'SMT'" @click="backFromReport" class="btn-ghost text-sm"><i class="fas fa-arrow-left mr-1"></i>返回工單管理</button><h2 class="text-xl md:text-2xl font-black text-gray-800"><i class="fas fa-edit mr-2 text-blue-500"></i>{{ currentLine === 'SMT' && !smtCalendarEditing ? '檔案上傳' : '每日生產日報表' }}</h2></div>
             <div v-if="currentLine === 'ASSY'" class="space-y-4 animate-fade-in">
                 <div class="section-card p-4 md:p-6 border-l-4 border-orange-500">
                     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -572,7 +572,7 @@
             </div>
 
             <div v-else class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <section v-if="currentLine === 'SMT'" class="section-card p-4 md:p-6 border-l-4 border-indigo-500 lg:col-span-3 space-y-4">
+                <section v-if="currentLine === 'SMT' && !smtCalendarEditing" class="section-card p-4 md:p-6 border-l-4 border-indigo-500 lg:col-span-3 space-y-4">
                     <div class="flex flex-wrap items-start justify-between gap-3">
                         <div><h3 class="font-bold text-lg text-indigo-800"><i class="fas fa-file-arrow-up mr-2"></i>SMT 每日報工檔案上傳</h3><p class="text-xs text-gray-500 mt-1">只讀取 Excel 的 Data 分頁，依「製程、工單、良品數量、不良品數」標題辨識欄位，欄位可調換順序。其他分頁忽略，原始檔案不會上傳保存。</p></div>
                         <button @click="loadSmtUploadHistory" class="btn-ghost text-sm"><i class="fas fa-sync-alt mr-1"></i>重新整理清單</button>
@@ -592,9 +592,15 @@
                         </tbody></table></div>
                         <div v-if="smtUploadDraft.issues.length" class="flex flex-wrap items-center justify-between gap-2 border-t border-red-100 bg-red-50 px-3 py-2"><span class="text-sm font-bold text-red-700"><i class="fas fa-triangle-exclamation mr-1"></i>有 {{ smtUploadDraft.issues.length }} 項需先處理，尚未寫入資料</span><button @click="recheckSmtUpload" class="btn-ghost text-xs">重新檢查工單</button></div>
                     </div>
-                    <div class="border-t pt-4">
-                        <h4 class="mb-2 text-sm font-bold text-gray-600"><i class="fas fa-clock-rotate-left mr-1 text-indigo-500"></i>已上傳檔案與逐筆報工</h4>
-                        <div v-if="smtUploadHistory.length" class="space-y-3">
+                    <details class="group border-t pt-4">
+                        <summary class="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-2 py-2 text-sm font-bold text-gray-600 hover:bg-indigo-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500 [&::-webkit-details-marker]:hidden">
+                            <span><i class="fas fa-clock-rotate-left mr-1 text-indigo-500" aria-hidden="true"></i>已上傳檔案與逐筆報工</span>
+                            <span class="shrink-0 rounded-md border border-indigo-100 bg-indigo-50 px-2.5 py-1 text-xs text-indigo-700">
+                                <span class="group-open:hidden">展開 <i class="fas fa-chevron-down ml-1" aria-hidden="true"></i></span>
+                                <span class="hidden group-open:inline">收起 <i class="fas fa-chevron-up ml-1" aria-hidden="true"></i></span>
+                            </span>
+                        </summary>
+                        <div v-if="smtUploadHistory.length" class="mt-2 space-y-3">
                             <article v-for="batch in smtUploadHistory" :key="batch.id" class="rounded-xl border border-gray-200 bg-white">
                                 <div class="flex flex-wrap items-center gap-2 border-b bg-gray-50 px-3 py-2 text-sm"><span class="min-w-0 flex-1 truncate font-bold">{{ batch.file_name }}</span><span class="text-gray-500">{{ batch.production_date }} ・ {{ batch.row_manifest?.length || 0 }} 筆</span><button @click="deleteSmtUpload(batch)" class="rounded-lg border border-red-100 px-2 py-1 text-xs font-bold text-red-600 hover:bg-red-50"><i class="fas fa-trash-alt mr-1"></i>刪除檔案資料</button></div>
                                 <div class="divide-y">
@@ -602,15 +608,15 @@
                                 </div>
                             </article>
                         </div>
-                        <div v-else class="rounded-lg bg-gray-50 py-6 text-center text-sm text-gray-400">尚無檔案上傳紀錄</div>
-                    </div>
+                        <div v-else class="mt-2 rounded-lg bg-gray-50 py-6 text-center text-sm text-gray-400">尚無檔案上傳紀錄</div>
+                    </details>
                 </section>
                 <div v-if="currentLine !== 'SMT' || report.currentId" class="lg:col-span-2 space-y-6">
                     <!-- Step 1 -->
                     <div class="section-card p-4 md:p-6 border-l-4 border-blue-500 relative">
                         <div class="flex items-center gap-2 mb-4">
                             <button v-if="report.selectedWoNumber && report.wo_id" @click="backFromReport" class="w-8 h-8 rounded-lg bg-gray-100 hover:bg-blue-500 hover:text-white text-gray-600 flex items-center justify-center transition" title="返回工單管理"><i class="fas fa-arrow-left text-sm"></i></button>
-                            <h3 class="font-bold text-lg text-blue-800">步驟 1: 設定生產數據</h3>
+                            <h3 id="report-production-step" tabindex="-1" class="font-bold text-lg text-blue-800">步驟 1: 設定生產數據</h3>
                             <span v-if="report.currentId" class="bg-yellow-50 text-yellow-700 text-xs px-2 py-0.5 rounded-full font-bold ml-auto"><i class="fas fa-pen mr-1"></i>編輯模式</span>
                         </div>
 
@@ -1971,8 +1977,8 @@
 <script src="js/supabase-client.js?v=20261105-defect-options-retry-v1"></script>
 <script src="js/core.js?v=20261030-calendar-production-id-v1"></script>
 <script src="js/smt-import-validation.js?v=20261016-workorder-guard-v2"></script>
-<script src="js/orders.js?v=20261030-smt-upload-entry-v1"></script>
-<script src="js/report.js?v=20261030-calendar-report-link-v1"></script>
+<script src="js/orders.js?v=20261210-smt-calendar-editor-v1"></script>
+<script src="js/report.js?v=20261210-smt-calendar-editor-v1"></script>
 <script src="js/smt-report-upload.js?v=20261208-smt-upload-header-date-v1"></script>
 <script src="js/assembly.js?v=20261120-dashboard-date-cache-v1"></script>
 <script src="js/daf-upload-utils.js?v=20261104-model-match-rules-v1"></script>

@@ -49,17 +49,28 @@ SMT.orders = function (ctx) {
             if (ctx.loadSmtUploadHistory) ctx.loadSmtUploadHistory();
             if (currentLine.value !== 'SMT' && selected && ctx.selectReportWo) ctx.selectReportWo(selected.wo_number, selected.id);
         };
+        let openingCalendarReport = false;
         const openCalendarReport = async (production) => {
             if (!production?.id || !production?.wo_id) return toast("找不到這筆生產紀錄，請重新整理後再試", "error");
             const productionDate = dayDetailModal.value.date;
+            if (!ctx.openCalendarProduction) return toast("每日報工尚未就緒，請重新整理頁面後再試", "error");
+            const record = { ...production, production_date: production.production_date || productionDate };
+            if (currentLine.value === 'SMT') {
+                if (openingCalendarReport) return;
+                openingCalendarReport = true;
+                try {
+                    if (await ctx.openCalendarProduction(record)) {
+                        dayDetailModal.value.show = false;
+                        await Vue.nextTick();
+                        document.getElementById('report-production-step')?.focus();
+                    }
+                } finally { openingCalendarReport = false; }
+                return;
+            }
             dayDetailModal.value.show = false;
             currentTab.value = 'report';
             if (ctx.loadSmtUploadHistory) ctx.loadSmtUploadHistory();
-            if (ctx.openCalendarProduction) {
-                await ctx.openCalendarProduction({ ...production, production_date: production.production_date || productionDate });
-            } else {
-                toast("每日報工尚未就緒，請重新整理頁面後再試", "error");
-            }
+            await ctx.openCalendarProduction(record);
         };
         const saveWorkOrder = async () => { const { id, number, modelId, selectedModelIds, targetQty } = woForm.value; if (!number || !targetQty) return toast("請填寫工單號碼與數量", "warning"); loading.value = true; try { if (isEditingWo.value && id) { if (!modelId) return toast("請選擇機種", "warning"); await _supabase.from('work_orders').update({ wo_number: number, model_id: modelId, target_quantity: targetQty }).eq('id', id); } else { if (selectedModelIds.length === 0) return toast("請至少勾選一個機種", "warning"); for (const mId of selectedModelIds) { const isDuplicate = data.value.workOrders.some(w => w.wo_number === number && w.model_id === mId); if (!isDuplicate) await _supabase.from('work_orders').insert({ wo_number: number, model_id: mId, target_quantity: targetQty, is_closed: false, line: currentLine.value }); } } showWoModal.value = false; loadBaseData(); toast(isEditingWo.value ? "更新成功" : "工單已建立"); } catch (e) { toast("操作失敗", "error"); } finally { loading.value = false; } };
         const deleteWorkOrder = async (id) => { if(!confirm("⚠️ 警告：刪除工單將會移除所有相關數據！")) return; loading.value = true; await _supabase.from('work_orders').delete().eq('id', id); loadBaseData(); loading.value = false; toast("工單已刪除", "info"); };

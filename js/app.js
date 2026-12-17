@@ -1,3 +1,78 @@
+let sheetJsRequest;
+let sheetJsReady = false;
+function loadSheetJs() {
+    if (sheetJsRequest) return sheetJsRequest;
+    sheetJsRequest = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        const fail = () => {
+            clearTimeout(timer);
+            script.onload = script.onerror = null;
+            script.remove();
+            reject(new Error('Excel 套件載入失敗，請檢查網路後重試'));
+        };
+        const timer = setTimeout(fail, 15000);
+        script.src = 'https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js';
+        script.onerror = fail;
+        script.onload = () => {
+            const lib = window.XLSX;
+            if (!lib?.read || !lib.writeFile || !lib.utils?.sheet_to_json || !lib.SSF?.parse_date_code) return fail();
+            clearTimeout(timer);
+            sheetJsReady = true;
+            resolve();
+        };
+        document.head.appendChild(script);
+    }).catch(error => {
+        sheetJsRequest = null;
+        throw error;
+    });
+    return sheetJsRequest;
+}
+
+// CSV 和 TXT 也沿用 SheetJS 解析。只在使用者操作時載入，不改動原有匯入驗證。
+function bindSpreadsheetActions(ctx) {
+    for (const name of [
+        'exportRawData', 'exportFpyData', 'exportToExcel', 'exportAssemblyStats',
+        'importDefectCsv', 'importFpyFile', 'parseSmtReportFile', 'parseSmtDefectFile', 'uploadDafFiles'
+    ]) {
+        const action = ctx[name];
+        let waiting = false;
+        ctx[name] = async (...args) => {
+            if (sheetJsReady) return action(...args);
+            const input = args[0]?.target;
+            if (input?.files && !input.files.length) return;
+            if (waiting) return;
+            waiting = true;
+            // 下載途中若切換工單、日期或頁面，避免將檔案套用到新的目標。
+            let changed = false;
+            const filters = {
+                exportRawData: ctx.rawExportFilter, exportFpyData: ctx.fpyFilter,
+                exportToExcel: ctx.statsFilter, exportAssemblyStats: ctx.assemblyStatsFilter
+            };
+            const stop = watch([
+                ctx.currentLine, ctx.currentTab, ctx.dafProcess, ctx.smtUploadDate, ctx.smtUploadDraft,
+                () => JSON.stringify(filters[name]?.value),
+                () => ctx.report.value.currentId, () => ctx.report.value.wo_id, () => ctx.report.value.date
+            ], () => { changed = true; }, { flush: 'sync' });
+            try {
+                if (!sheetJsRequest) ctx.toast('正在載入 Excel 套件…', 'info');
+                const files = input?.files;
+                await loadSheetJs();
+                if (changed || (files && (!input.isConnected || files !== input.files))) {
+                    throw new Error('操作目標已變更，請重新操作');
+                }
+            } catch (error) {
+                if (input?.files) input.value = '';
+                ctx.toast(error.message, 'error');
+                return;
+            } finally {
+                stop();
+                waiting = false;
+            }
+            return action(...args);
+        };
+    }
+}
+
 const app = createApp({
     setup() {
         const ctx = {};
@@ -6,6 +81,8 @@ const app = createApp({
         ctx.logoutUser = window.DashboardAuth.logout;
         [SMT.core, SMT.orders, SMT.report, SMT.reportUpload, SMT.assembly, SMT.daf, SMT.fpy, SMT.ooc, SMT.dashboard, SMT.stats, SMT.equipment, SMT.settings]
             .forEach(mod => Object.assign(ctx, mod(ctx)));
+
+        bindSpreadsheetActions(ctx);
 
         onMounted(async () => {
             ctx.loading.value = true;
